@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from typing import Dict, Tuple, Any, Optional
 import numpy as np
+import math
 
 
 class BaseRewardShaper(ABC):
@@ -108,13 +109,24 @@ class BalancedRewardShaper(BaseRewardShaper):
          reward += self.progress_reward_factor * progress
          
          # 6. Recompensa por estabilidade (pouca variação de velocidade)
-         # CORREÇÃO: Normalizar estabilidade em [0, 1] ANTES de aplicar weight
-         # Evita que penalidades desproporcionais dominem a função de recompensa
          if last_velocity is not None:
-             # stability normalizada: 1.0 = sem mudança, 0.0 = mudança muito grande
              stability = 1.0 / (1.0 + abs(velocity - last_velocity))
-             # Aplicar weight após normalização: max contribution = stability_reward * 1.0
              reward += self.stability_reward * stability
+         
+         # 7. Recompensa por alinhamento direcional com o próximo checkpoint
+         target_cp = kwargs.get("target_checkpoint", None)
+         if target_cp is not None and position is not None:
+             dx = target_cp[0] - position[0]
+             dy = target_cp[1] - position[1]
+             dist = math.hypot(dx, dy)
+             if dist > 1e-3:
+                 target_angle_rad = math.atan2(dy, dx)
+                 car_angle_rad = math.radians(angle)
+                 alignment = math.cos(car_angle_rad - target_angle_rad)
+                 if velocity > 0:
+                     reward += 3.0 * alignment * min(velocity / 10.0, 1.0)
+                 else:
+                     reward -= 1.0
          
          return reward
     

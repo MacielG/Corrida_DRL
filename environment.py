@@ -94,42 +94,30 @@ class CorridaEnv(gym.Env):
 
         self._setup_map()
 
-    def setup_checkpoints(self, map_type, randomize=False):
-        """Centraliza a lógica de inicialização de checkpoints.
-
-        Args:
-            map_type (str): Tipo de mapa.
-            randomize (bool): Se True, randomiza checkpoints.
-        Returns:
-            list: Lista de tuplas (x, y) dos checkpoints.
-        """
+    def setup_checkpoints(self, map_type: str, randomize: bool = False):
         if map_type == "corridor":
             if randomize:
                 return [(700 * ENV_SCALE, np.random.uniform(220, 380) * ENV_SCALE)]
             else:
-                return [(700 * ENV_SCALE, 300 * ENV_SCALE)]
+                return [
+                    (300 * ENV_SCALE, 300 * ENV_SCALE),
+                    (500 * ENV_SCALE, 300 * ENV_SCALE),
+                    (700 * ENV_SCALE, 300 * ENV_SCALE)
+                ]
         elif map_type == "curve":
-            if randomize:
-                return [
-                    (250 * ENV_SCALE, np.random.uniform(120, 300) * ENV_SCALE),
-                    (250 * ENV_SCALE, np.random.uniform(100, 200) * ENV_SCALE)
-                ]
-            else:
-                return [
-                    (250 * ENV_SCALE, 300 * ENV_SCALE),
-                    (250 * ENV_SCALE, 120 * ENV_SCALE)
-                ]
+            return [
+                (250 * ENV_SCALE, 300 * ENV_SCALE),
+                (250 * ENV_SCALE, 120 * ENV_SCALE)
+            ]
         elif map_type == "circle":
-            # 4 checkpoints em 0, 90, 180, 270 graus
             center = (400 * ENV_SCALE, 300 * ENV_SCALE)
             radius = 200 * ENV_SCALE
-            checkpoints = []
-            for i in range(4):
-                angle = i * (np.pi/2)
-                x = center[0] + radius * np.cos(angle)
-                y = center[1] + radius * np.sin(angle)
-                checkpoints.append((x, y))
-            return checkpoints
+            return [
+                (center[0] + radius, center[1]),        # (600, 300) - 0 deg
+                (center[0], center[1] + radius),        # (400, 500) - 90 deg
+                (center[0] - radius, center[1]),        # (200, 300) - 180 deg
+                (center[0], center[1] - radius)         # (400, 100) - 270 deg
+            ]
         else:
             return []
 
@@ -137,14 +125,12 @@ class CorridaEnv(gym.Env):
         """Inicializa barreiras, corredor e checkpoints do mapa atual."""
         if self.map_type == "corridor":
             self.corridor_rect = (100 * ENV_SCALE, 200 * ENV_SCALE, 600 * ENV_SCALE, 200 * ENV_SCALE)
-            # Barreiras agora ficam fora do retângulo do corredor
             self.barriers = [
                 (90 * ENV_SCALE, 200 * ENV_SCALE, 10 * ENV_SCALE, 200 * ENV_SCALE),  # esquerda
                 (700 * ENV_SCALE, 200 * ENV_SCALE, 10 * ENV_SCALE, 200 * ENV_SCALE), # direita
             ]
         elif self.map_type == "curve":
             self.corridor_rect = None
-            # Barreira esquerda cobre toda a altura desde x=0
             self.barriers = [
                 (0, 100 * ENV_SCALE, 100 * ENV_SCALE, 300 * ENV_SCALE),
                 (290 * ENV_SCALE, 200 * ENV_SCALE, 10 * ENV_SCALE, 200 * ENV_SCALE),
@@ -157,44 +143,40 @@ class CorridaEnv(gym.Env):
         elif self.map_type == "circle":
             self.corridor_rect = None
             self.circle_center = (400 * ENV_SCALE, 300 * ENV_SCALE)
-            self.circle_r_in = 150 * ENV_SCALE
-            self.circle_r_out = 250 * ENV_SCALE
-            self.barriers = []  # Não usa barreiras retangulares
-            # Checkpoints em 0, 90, 180, 270 graus
-            self.checkpoints = []
-            for i in range(4):
-                angle = i * (np.pi/2)
-                x = self.circle_center[0] + 200 * ENV_SCALE * np.cos(angle)
-                y = self.circle_center[1] + 200 * ENV_SCALE * np.sin(angle)
-                self.checkpoints.append((x, y))
+            self.circle_r_in = 140 * ENV_SCALE
+            self.circle_r_out = 260 * ENV_SCALE
+            self.barriers = []
         else:
             self.corridor_rect = None
             self.barriers = []
-        if self.map_type != "circle":
-            self.checkpoints = self.setup_checkpoints(self.map_type)
+        self.checkpoints = self.setup_checkpoints(self.map_type)
 
     def reset(self, randomize_checkpoint: bool = False, seed=None, options=None):
-        """Reseta o ambiente para o início de um novo episódio.
-
-        Args:
-            randomize_checkpoint (bool): Se True, randomiza checkpoints.
-        Returns:
-            tuple: (obs, info) - Sempre retorna tuple para compatibilidade com Gymnasium.
-        """
+        """Reseta o ambiente para o início de um novo episódio."""
         self.randomize_checkpoint = randomize_checkpoint
         tentativas = 0
-        # Melhora: aumenta a velocidade inicial e garante posição válida
         while True:
-            if RANDOMIZE_START:
-                self.car1_pos = [
-                    150 * ENV_SCALE + np.random.uniform(-20, 20) * ENV_SCALE,
-                    300 * ENV_SCALE + np.random.uniform(-20, 20) * ENV_SCALE
-                ]
-                self.car1_angle = np.random.uniform(-10, 10)  # Começa mais alinhado
+            if self.map_type == "circle":
+                if RANDOMIZE_START:
+                    self.car1_pos = [
+                        400 * ENV_SCALE + np.random.uniform(-10, 10) * ENV_SCALE,
+                        500 * ENV_SCALE + np.random.uniform(-10, 10) * ENV_SCALE
+                    ]
+                    self.car1_angle = np.random.uniform(-10, 10)
+                else:
+                    self.car1_pos = [400 * ENV_SCALE, 500 * ENV_SCALE]
+                    self.car1_angle = 0.0
             else:
-                self.car1_pos = [150 * ENV_SCALE, 300 * ENV_SCALE]
-                self.car1_angle = 0
-            self.car1_speed = 1.0  # Começa com velocidade positiva
+                if RANDOMIZE_START:
+                    self.car1_pos = [
+                        150 * ENV_SCALE + np.random.uniform(-20, 20) * ENV_SCALE,
+                        300 * ENV_SCALE + np.random.uniform(-20, 20) * ENV_SCALE
+                    ]
+                    self.car1_angle = np.random.uniform(-10, 10)
+                else:
+                    self.car1_pos = [150 * ENV_SCALE, 300 * ENV_SCALE]
+                    self.car1_angle = 0.0
+            self.car1_speed = 1.0
             if self.is_on_corridor(self.car1_pos):
                 break
             tentativas += 1
@@ -284,6 +266,9 @@ class CorridaEnv(gym.Env):
              self.car1_speed = self.car1_speed * FRICTION + self.ACCEL_FORCE
          elif action == 1:
              self.car1_speed = self.car1_speed * FRICTION - self.ACCEL_FORCE
+         elif action in (2, 3):
+             # Virar mantém aceleração de avanço (70% de tração)
+             self.car1_speed = self.car1_speed * FRICTION + self.ACCEL_FORCE * 0.7
          else:
              self.car1_speed = self.car1_speed * FRICTION
          
@@ -326,17 +311,24 @@ class CorridaEnv(gym.Env):
              self.prev_dist_to_checkpoint = dist
              
              # Verifica checkpoint atingido
-             if dist < 30 * ENV_SCALE and self.checkpoint_index not in self.checkpoints_reached:
+             if dist < 35 * ENV_SCALE and self.checkpoint_index not in self.checkpoints_reached:
                  self.checkpoints_reached.add(self.checkpoint_index)
                  success = True
                  logger.info(f"[CHECKPOINT] Agente atingiu checkpoint {self.checkpoint_index + 1}/{len(self.checkpoints)} em dist={dist:.2f}")
                  self.checkpoint_index += 1
                  
                  if self.checkpoint_index >= len(self.checkpoints):
-                     logger.info(f"[SUCESSO] Todos os {len(self.checkpoints)} checkpoints alcançados!")
-                     done = True
+                     logger.info(f"[SUCESSO] Volta completa alcançada pelo agente!")
+                     self.checkpoint_index = 0
+                     self.checkpoints_reached.clear()
+                     reward += 100.0
+                     if self.map_type in ("corridor", "curve"):
+                         self.car1_pos = [150 * ENV_SCALE, 300 * ENV_SCALE]
+                         self.car1_angle = 0.0
+                         self.car1_speed = 2.0
          
          # Usa RewardShaper para computar recompensa
+         target_cp = self.checkpoints[self.checkpoint_index] if (self.checkpoints and self.checkpoint_index < len(self.checkpoints)) else None
          reward = self.reward_shaper.compute_reward(
              position=tuple(self.car1_pos),
              velocity=self.car1_speed,
@@ -346,7 +338,8 @@ class CorridaEnv(gym.Env):
              collision=collision,
              out_of_bounds=out_of_bounds,
              progress=progress,
-             last_velocity=self.last_velocity
+             last_velocity=self.last_velocity,
+             target_checkpoint=target_cp
          )
          
          self.last_velocity = self.car1_speed

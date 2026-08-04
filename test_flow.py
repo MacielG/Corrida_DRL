@@ -69,7 +69,7 @@ print("TESTE 4: Verificando redirecionamento em main.py")
 print("=" * 60)
 
 try:
-    with open("main.py", "r") as f:
+    with open("main.py", "r", encoding="utf-8") as f:
         content = f.read()
     
     if "agents_check = load_agents()" in content:

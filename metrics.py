@@ -2,6 +2,8 @@
 
 Fornece classes e funções para registrar recompensas, colisões, checkpoints e gerar estatísticas do agente.
 """
+import os
+import json
 import pygame
 import numpy as np
 import matplotlib
@@ -101,3 +103,58 @@ class Metrics:
             "checkpoints": self.checkpoints
         })
         df.to_csv(filename, index=False)
+
+
+class SessionTracker:
+    """Rastreia e exporta análises completas de aprendizado por sessão."""
+    def __init__(self, log_dir="logs", docs_dir="docs"):
+        self.log_dir = log_dir
+        self.docs_dir = docs_dir
+        os.makedirs(log_dir, exist_ok=True)
+        os.makedirs(docs_dir, exist_ok=True)
+        self.records = []
+
+    def add_record(self, episode, agent_name, algo_name, reward, collisions, checkpoints, avg_speed, episode_time):
+        record = {
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "episodio": episode,
+            "agente": agent_name,
+            "algoritmo_ia": algo_name,
+            "recompensa": round(float(reward), 2),
+            "colisoes": int(collisions),
+            "checkpoints": int(checkpoints),
+            "velocidade_media": round(float(avg_speed), 2),
+            "tempo_segundos": round(float(episode_time), 2)
+        }
+        self.records.append(record)
+
+    def export_session(self, csv_name="session_results.csv", json_name="session_analysis.json"):
+        if not self.records:
+            return None, None
+        csv_path = os.path.join(self.log_dir, csv_name)
+        json_path = os.path.join(self.docs_dir, json_name)
+        
+        import json
+        df = pd.DataFrame(self.records)
+        df.to_csv(csv_path, index=False, encoding="utf-8")
+        
+        summary = {
+            "total_registros": len(self.records),
+            "data_exportacao": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "desempenho_por_agente": {}
+        }
+        for agent in df["agente"].unique():
+            sub = df[df["agente"] == agent]
+            summary["desempenho_por_agente"][agent] = {
+                "algoritmo": str(sub["algoritmo_ia"].iloc[-1]),
+                "recompensa_media": float(sub["recompensa"].mean()),
+                "recompensa_maxima": float(sub["recompensa"].max()),
+                "colisoes_medias": float(sub["colisoes"].mean()),
+                "checkpoints_medios": float(sub["checkpoints"].mean()),
+                "velocidade_media_global": float(sub["velocidade_media"].mean())
+            }
+            
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2, ensure_ascii=False)
+            
+        return csv_path, json_path

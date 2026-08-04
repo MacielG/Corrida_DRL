@@ -38,6 +38,7 @@ class InterfaceDPG:
         self.selected_agent = None
         self.selected_map = None
         self.ranking_data = {}
+        self.agent_infos = []
         self.metrics = [Metrics() for _ in range(n_parallel)]
         self.checkpoints = []
         self.theme = "light"
@@ -51,7 +52,7 @@ class InterfaceDPG:
         self.display = pygame.display.set_mode((width, height))
         pygame.display.set_caption("Corrida DRL")
         self.clock = pygame.time.Clock()
-        
+
         # Componentes UI
         self.menu = InterfaceMenu(width, height)
         self.select_screen = SelectScreen(width, height)
@@ -63,7 +64,21 @@ class InterfaceDPG:
         self.last_car_pos = None
         
         self.adjust_resources()
-        logger.info(f"Interface inicializada: {width}x{height}, {n_parallel} ambientes paralelos")
+        logger.info(f"Interface inicializada: {self.width}x{self.height}, {self.n_parallel} ambientes paralelos")
+
+    def set_agent_infos(self, agent_infos, n_parallel=None):
+        """Atualiza a lista de informações de agentes e redimensiona o grid dinamicamente."""
+        self.agent_infos = agent_infos or []
+        if n_parallel is not None and n_parallel > 0:
+            self.n_parallel = n_parallel
+            self.grid_cols = int(math.ceil(math.sqrt(n_parallel)))
+            self.grid_rows = int(math.ceil(n_parallel / self.grid_cols))
+            self.cell_width = self.sim_width // max(1, self.grid_cols)
+            self.cell_height = self.height // max(1, self.grid_rows)
+            self.metrics = [Metrics() for _ in range(n_parallel)]
+        
+        self.adjust_resources()
+        logger.info(f"Interface reconfigurada: {self.width}x{self.height}, {self.n_parallel} ambientes paralelos")
 
     def adjust_resources(self):
         """Ajusta FPS baseado em recursos disponíveis."""
@@ -276,12 +291,37 @@ class InterfaceDPG:
         p3 = (car_x + math.cos(angle_rad - 2.5) * car_width, car_y + math.sin(angle_rad - 2.5) * car_width)
         
         # Cor baseada no índice (para diferenciar agentes)
-        colors = [(255, 50, 50), (50, 50, 255), (50, 255, 50), (255, 255, 0), 
+        colors = [(255, 50, 50), (50, 150, 255), (50, 255, 50), (255, 255, 0), 
                   (255, 0, 255), (0, 255, 255), (255, 128, 0), (128, 0, 255)]
         car_color = colors[idx % len(colors)]
         
         pygame.draw.polygon(self.pygame_screen, car_color, [p1, p2, p3])
         pygame.draw.polygon(self.pygame_screen, (0,0,0), [p1, p2, p3], 1) # Borda preta
+
+        # Cabeçalho / Badge com Identificação do Agente e Algoritmo de IA
+        ag_info = self.agent_infos[idx] if (hasattr(self, 'agent_infos') and self.agent_infos and idx < len(self.agent_infos)) else None
+        if ag_info:
+            if isinstance(ag_info, dict):
+                ag_nome = ag_info.get("nome", f"Carro {idx+1}")
+                ag_tipo = ag_info.get("tipo", "DQN")
+            else:
+                ag_nome = getattr(ag_info, "nome", f"Carro {idx+1}")
+                ag_tipo = getattr(ag_info, "tipo", "DQN")
+        else:
+            ag_nome = f"Carro {idx+1}"
+            ag_tipo = "DQN"
+
+        badge_w = min(190, self.cell_width - 12)
+        badge_rect = pygame.Rect(offset_x + 6, offset_y + 6, badge_w, 22)
+        badge_surf = pygame.Surface((badge_w, 22), pygame.SRCALPHA)
+        badge_surf.fill((15, 15, 25, 210))
+        self.pygame_screen.blit(badge_surf, badge_rect.topleft)
+        pygame.draw.rect(self.pygame_screen, car_color, badge_rect, 2, border_radius=3)
+        
+        font = pygame.font.Font(None, 18)
+        lbl_text = f"IA: {ag_nome} [{ag_tipo.upper()}]"
+        txt = font.render(lbl_text, True, (255, 255, 255))
+        self.pygame_screen.blit(txt, (offset_x + 10, offset_y + 10))
 
     def draw_car_grid(self, pos, angle, idx, color=(255, 0, 0)):
         """Desenha carro em grid (compatível com run_curriculum)."""

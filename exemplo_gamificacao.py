@@ -6,11 +6,16 @@ Este script demonstra como usar a nova camada de gamificação
 para criar progressão de agentes, upgrades e corridas competitivas.
 """
 
+import sys
+import os
+
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
 from interface_agents import AgentInfo, load_agents, save_agents
 from gamification import GamificationSystem, Achievement
 from race_manager import CompetitiveRaceManager
 from environment import CorridaEnv
-import os
 
 def exemplo_1_criar_agente_com_stats():
     """Exemplo 1: Criar agente com stats iniciais"""

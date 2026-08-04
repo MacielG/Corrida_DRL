@@ -9,7 +9,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv
 def run_experiment(algorithm, map_type="corridor", total_timesteps=10000, n_parallel=4):
     os.environ["RL_ALGORITHM"] = algorithm
     env = DummyVecEnv([lambda: CorridaEnv(map_type=map_type) for _ in range(n_parallel)])
-    agent = Agent(env, model_path=f"models/model_{map_type}_{algorithm}")
+    agent = Agent(env, model_path=f"models/model_{map_type}_{algorithm}", algorithm=algorithm)
     rewards = []
     obs = env.reset()
     for _ in range(total_timesteps):

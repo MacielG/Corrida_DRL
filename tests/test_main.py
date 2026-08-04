@@ -9,7 +9,6 @@ from tests.utils import create_mock_env
 class StopTestLoop(Exception):
     pass
 
-@pytest.mark.skip(reason="Requires complex mocking of main.py - integration test")
 @pytest.mark.timeout(15)
 def test_main_loop_pause(monkeypatch):
     print("Iniciando test_main_loop_pause")
@@ -18,7 +17,7 @@ def test_main_loop_pause(monkeypatch):
     mock_vec_env = Mock()
     mock_vec_env.envs = [env]
     mock_vec_env.reset.return_value = ([[0] * 15], {})
-    mock_vec_env.step.return_value = ([[0] * 15], [0.0], [False], [False], [{}])
+    mock_vec_env.step.return_value = ([[0] * 15], [0.0], [False], [{}])
     print("Mock SubprocVecEnv configurado")
     monkeypatch.setattr("main.SubprocVecEnv", lambda x: mock_vec_env)
     print("Monkeypatch SubprocVecEnv feito")
@@ -26,42 +25,50 @@ def test_main_loop_pause(monkeypatch):
         def __init__(self, *a, **k):
             self.paused = False
             self.counter = 0
+            self.screen = Mock()
+            self.state = "menu_inicial"
+            self.clock = Mock(tick=lambda fps: None)
+            self.menu = Mock(handle_events=lambda *a, **k: None, draw=lambda s: None, draw_menu_inicial=lambda s: None, menu_btns=[])
+            self.select_screen = Mock(handle_events=lambda *a, **k: None, draw=lambda s: None)
+            self.ranking_screen = Mock(handle_events=lambda *a, **k: None, draw=lambda s: None)
+            self.dashboard = Mock()
+        def change_state(self, s):
+            self.state = s
+        def set_agent_infos(self, *a, **k):
+            pass
         def process_events(self):
+            self.state = "treinando"
             print("process_events chamado")
         def draw_dashboard(self, *a, **k):
             print("draw_dashboard chamado")
         def update(self):
-            print("update chamado")
-        def should_restart(self):
             self.counter += 1
             if self.counter > 2:
                 raise StopTestLoop()
+        def should_restart(self):
             return False
         def clear(self):
             print("clear chamado")
-        def draw_env_grid_simple(self, env_single, idx):  # CORREÇÃO: draw_env_grid_simple
+        def draw_env_grid_simple(self, env_single, idx):
             print(f"draw_env_grid_simple chamado para idx={idx}")
         def clear_restart(self):
             print("clear_restart chamado")
-    # O mock cobre apenas a interface gráfica, mantendo o fluxo principal do main real.
     monkeypatch.setattr("main.Interface", FakeInterface)
     print("Monkeypatch Interface feito")
-    monkeypatch.setattr("main.Agent", lambda *a, **k: Mock(predict=lambda x: 0))
+    monkeypatch.setattr("main.Agent", lambda *a, **k: Mock(predict=lambda x: 0, model=Mock(predict=lambda x, **kw: ([0], None), learn=lambda **kw: None), save=lambda *a, **k: None))
     print("Monkeypatch Agent feito")
     monkeypatch.setattr("main.TrainingLogger", lambda: Mock(log=lambda *a, **k: None, close=lambda: None))
     print("Monkeypatch TrainingLogger feito")
     print("Chamando main()...")
     try:
-        main(map_type="corridor", n_parallel=1)
+        main(map_type="corridor", n_parallel=1, skip_training=True)
     except StopTestLoop:
         print("Loop principal interrompido para o teste (StopTestLoop)")
     print("Finalizando test_main_loop_pause")
 
-@pytest.mark.skip(reason="Requires complex mocking of main.py and Agent - integration test")
 @pytest.mark.timeout(5)
 def test_run_curriculum_complete(monkeypatch):
     print("Iniciando test_run_curriculum_complete")
-    # Mock DummyVecEnv e ambiente para simular progresso real
     class DummyEnvMock:
         def __init__(self):
             self.episodes = 0
@@ -70,12 +77,11 @@ def test_run_curriculum_complete(monkeypatch):
             self.car1_pos = (0, 0)
             self.car1_angle = 0.0
         def reset(self):
-            return [0] * 15
+            return [0] * 15, {}
         def step(self, action):
             self.episodes += 1
-            # Após 2 episódios, sempre retorna done=True
             done = self.episodes >= 2
-            return [0] * 15, 100, done, False, {"success": True, "checkpoint": 2}
+            return [0] * 15, 100, done, {"success": True, "checkpoint": 2}
     class DummyVecEnvMock:
         def __init__(self):
             self.envs = [DummyEnvMock()]
@@ -85,16 +91,18 @@ def test_run_curriculum_complete(monkeypatch):
         def step(self, actions):
             self.episodes += 1
             done = self.episodes >= 2
-            return [[0] * 15], [100], [done], [False], [{"success": True, "checkpoint": 2}]
+            return [[0] * 15], [100], [done], [{"success": True, "checkpoint": 2}]
     monkeypatch.setattr("main.DummyVecEnv", lambda x: DummyVecEnvMock())
-    monkeypatch.setattr("main.Agent", lambda *a, **k: Mock(predict=lambda x: 0))
+    monkeypatch.setattr("main.Agent", lambda *a, **k: Mock(predict=lambda x: 0, model=Mock(predict=lambda x, **kw: ([0], None), learn=lambda **kw: None), save=lambda *a, **k: None))
     monkeypatch.setattr("main.Interface", lambda *a, **k: Mock(
         process_events=lambda: None,
         clear=lambda: None,
-        draw_car_grid=lambda *a, **k: None,
-        draw_metrics_grid=lambda *a, **k: None,
-        draw_info=lambda x: None,
+        set_agent_infos=lambda *a, **k: None,
+        draw_env_grid_simple=lambda *a, **k: None,
+        draw_dashboard=lambda *a, **k: None,
         update=lambda: None,
+        should_restart=lambda: False,
+        clear_restart=lambda: None,
         close=lambda: None
     ))
     monkeypatch.setattr("main.TrainingLogger", lambda: Mock(log=lambda *a, **k: None, close=lambda: None))

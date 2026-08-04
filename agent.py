@@ -2,12 +2,13 @@
 
 Define a classe Agent para treinar, avaliar e salvar modelos RL, além de LogCallback para métricas customizadas.
 """
-from stable_baselines3 import DQN, PPO, SAC
+from stable_baselines3 import DQN, PPO, SAC, A2C
+from gymnasium import spaces
 from stable_baselines3.common.callbacks import BaseCallback
 import os
+import numpy as np
 from logger import setup_logger
 from config import RL_ALGORITHM
-import numpy as np
 
 logger = setup_logger()
 
@@ -45,28 +46,38 @@ class LogCallback(BaseCallback):
         return True
 
 class Agent:
-    """Agente RL para Corrida DRL usando Stable Baselines3 (DQN, PPO, SAC).
+    """Agente RL para Corrida DRL usando Stable Baselines3 (DQN, PPO, SAC, A2C).
 
     Args:
         env (CorridaEnv ou VecEnv): Ambiente de corrida.
         model_path (str): Caminho para salvar/carregar o modelo.
     """
-    def __init__(self, env, model_path: str = "models/model_corridor_car1", learning_rate: float = 0.0003, gamma: float = 0.98, **kwargs):
+    def __init__(self, env, model_path: str = "models/model_corridor_car1", learning_rate: float = 0.0003, gamma: float = 0.98, algorithm: str = None, **kwargs):
         self.env = env
         self.model_path = model_path
-        algorithms = {"DQN": DQN, "PPO": PPO, "SAC": SAC}
+        algo_name = algorithm or os.environ.get("RL_ALGORITHM", RL_ALGORITHM)
+        algorithms = {"DQN": DQN, "PPO": PPO, "SAC": SAC, "A2C": A2C}
+        
+        # SAC só suporta espaço de ações contínuo (Box). Se for Discrete, usa A2C como fallback.
+        act_space = getattr(env, "action_space", None)
+        if act_space is None and hasattr(env, "envs") and len(env.envs) > 0:
+            act_space = env.envs[0].action_space
+        if algo_name == "SAC" and isinstance(act_space, spaces.Discrete):
+            logger.warning("SAC requer Box (ações contínuas). Utilizando A2C como alternativa para ações discretas.")
+            algo_name = "A2C"
+
+        if algo_name not in algorithms:
+            logger.warning(f"Algoritmo '{algo_name}' não reconhecido. Usando '{RL_ALGORITHM}' padrão.")
+            algo_name = RL_ALGORITHM
+
         algo_kwargs = {"learning_rate": learning_rate, "gamma": gamma, "tensorboard_log": None}  # Disable TensorBoard
-        if RL_ALGORITHM == "DQN":
+        if algo_name == "DQN":
             algo_kwargs.update(dict(buffer_size=200000, batch_size=64, exploration_fraction=0.4, target_update_interval=500))
-        self.model = algorithms[RL_ALGORITHM]("MlpPolicy", env, verbose=1, **algo_kwargs)
+        self.algo_name = algo_name
+        self.model = algorithms[algo_name]("MlpPolicy", env, verbose=1, **algo_kwargs)
 
     def train(self, total_timesteps: int = 100000, eval_interval: int = 5000):
-        """Treina o agente por um número de passos, salvando checkpoints.
-
-        Args:
-            total_timesteps (int): Total de passos de treinamento.
-            eval_interval (int): Intervalo para avaliação e salvamento.
-        """
+        """Treina o agente por um número de passos, salvando checkpoints."""
         best_score = -float('inf')
         callback = LogCallback(verbose=1)
         custom_callback = CustomCallback()
@@ -79,17 +90,9 @@ class Agent:
             self.save(f"{self.model_path}_step_{i+eval_interval}")
 
     def predict(self, state, deterministic: bool = False) -> int:
-        """Prediz a ação do agente dado um estado.
-
-        Args:
-            state (np.array): Estado do ambiente.
-            deterministic (bool): Se True, usa política determinística.
-        Returns:
-            int: Ação escolhida.
-        """
+        """Prediz a ação do agente dado um estado."""
         action, _ = self.model.predict(state, deterministic=deterministic)
         import numpy as np
-        # Garante que a ação sempre será um int, seja escalar ou array
         if isinstance(action, (np.ndarray, list)):
             action = np.asarray(action)
             if action.shape == ():
@@ -98,14 +101,7 @@ class Agent:
         return int(action)
 
     def evaluate(self, env, n_episodes: int = 10) -> float:
-        """Avalia o agente em múltiplos episódios.
-
-        Args:
-            env (CorridaEnv ou VecEnv): Ambiente de avaliação.
-            n_episodes (int): Número de episódios.
-        Returns:
-            float: Recompensa média.
-        """
+        """Avalia o agente em múltiplos episódios."""
         import numpy as np
         total_reward = 0
         for _ in range(n_episodes):
@@ -133,21 +129,23 @@ class Agent:
         return total_reward / n_episodes
 
     def save(self, path: str = None):
-        """Salva o modelo treinado.
-
-        Args:
-            path (str): Caminho para salvar.
-        """
+        """Salva o modelo treinado."""
         if path is None:
             path = self.model_path
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.model.save(path)
 
     def load(self, path: str):
-        """Carrega um modelo treinado.
-
-        Args:
-            path (str): Caminho do modelo salvo.
-        """
-        algorithms = {"DQN": DQN, "PPO": PPO, "SAC": SAC}
-        self.model = algorithms[RL_ALGORITHM].load(path, env=self.env)
+        """Carrega um modelo treinado."""
+        algorithms = {"DQN": DQN, "PPO": PPO, "SAC": SAC, "A2C": A2C}
+        algo_cls = algorithms.get(getattr(self, "algo_name", "DQN"), DQN)
+        try:
+            self.model = algo_cls.load(path, env=self.env)
+        except Exception:
+            for name, cls in algorithms.items():
+                try:
+                    self.model = cls.load(path, env=self.env)
+                    self.algo_name = name
+                    break
+                except Exception:
+                    continue

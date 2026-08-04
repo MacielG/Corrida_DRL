@@ -5,7 +5,7 @@ Gerencia o ciclo de treinamento, avaliação, logging e interface gráfica do ag
 import sys
 from environment import CorridaEnv, MultiAgentEnv
 from agent import Agent
-from metrics import Metrics
+from metrics import Metrics, SessionTracker
 from interface_dpg import InterfaceDPG as Interface
 from config import PHASES, ENV_SCALE, SIM_SPEED, TIME_STEP
 import argparse
@@ -31,6 +31,25 @@ def check_resources():
     cpu = psutil.cpu_percent(interval=0.05)
     if mem > 80 or cpu > 90:
         time.sleep(0.1)
+
+from stable_baselines3.common.callbacks import BaseCallback
+
+class GUIKeepAliveCallback(BaseCallback):
+    """Callback do Stable-Baselines3 para processar eventos Pygame e manter a janela GUI responsiva durante o treino online."""
+    def __init__(self, interface, verbose=0):
+        super().__init__(verbose)
+        self.interface = interface
+
+    def _on_step(self) -> bool:
+        try:
+            import pygame
+            pygame.event.pump()
+            if self.interface:
+                self.interface.process_events()
+                self.interface.update()
+        except Exception:
+            pass
+        return True
 
 class TrainingLogger:
     """Logger de episódios de treinamento, salva métricas em arquivos.
@@ -116,43 +135,53 @@ class RaceManager:
         self.models = []
         self.agent_stats = []
         
-        # Carrega todos os modelos
+        # Carrega todos os modelos (com fallback para pré-treinados genéricos se o do agente não existir)
         for agent_info in agents_info_list:
             try:
-                # Carrega o modelo específico do agente
                 model_path = agent_info.modelo_path.replace(".zip", "")
-                agent_instance = Agent(None, model_path=model_path)
-                if os.path.exists(agent_info.modelo_path):
-                    agent_instance.load(agent_info.modelo_path)
-                    self.models.append(agent_instance)
-                    self.agent_stats.append(agent_info.stats)
-                    logger.info(f"[RaceManager] Modelo carregado: {agent_info.nome}")
+                dummy_env = CorridaEnv(map_type=map_type, car_stats=agent_info.stats)
+                agent_instance = Agent(dummy_env, model_path=model_path, algorithm=getattr(agent_info, "tipo", "DQN"))
+                
+                algo = getattr(agent_info, "tipo", "DQN")
+                candidate_paths = [
+                    agent_info.modelo_path,
+                    f"models/model_{map_type}_{algo}_best.zip",
+                    f"models/model_{map_type}_{algo}.zip",
+                    f"models/model_{map_type}_car1_best.zip",
+                    "models/model_corridor_car1_best.zip"
+                ]
+                loaded = False
+                for c_path in candidate_paths:
+                    if os.path.exists(c_path):
+                        agent_instance.load(c_path)
+                        logger.info(f"[RaceManager] Modelo de {agent_info.nome} carregado de {c_path}")
+                        loaded = True
+                        break
+                if not loaded:
+                    logger.info(f"[RaceManager] Nenhum checkpoint salvo para {agent_info.nome}. Usando modelo base.")
+
+                self.models.append(agent_instance)
+                self.agent_stats.append(agent_info.stats)
             except Exception as e:
                 logger.warning(f"[RaceManager] Falha ao carregar {agent_info.nome}: {e}")
         
         if not self.models:
-            logger.warning("[RaceManager] Nenhum modelo carregado! Usando modelo padrão.")
-            self.models = [None]
+            logger.warning("[RaceManager] Nenhum modelo carregado! Usando ambiente padrão.")
+            dummy_env = CorridaEnv(map_type=map_type)
+            self.models = [Agent(dummy_env)]
             self.agent_stats = [{"accel": 0.5, "turn_speed": 5.0, "max_speed": 20.0}]
     
     def get_actions(self, observations):
-        """Predições de múltiplos modelos de forma rotacionada.
-        
-        Args:
-            observations (array): Array de observações [n_parallel, obs_dim]
-            
-        Returns:
-            list: Ações [n_parallel] onde cada índice usa um modelo diferente
-        """
+        """Predições de múltiplos modelos de forma rotacionada."""
         actions = []
         for i, obs in enumerate(observations):
             model_idx = i % len(self.models)
             try:
                 if self.models[model_idx] is not None:
-                    action, _ = self.models[model_idx].predict(np.array([obs]), deterministic=False)
-                    actions.append(int(action[0]))
+                    act = self.models[model_idx].predict(obs, deterministic=True)
+                    actions.append(int(act))
                 else:
-                    actions.append(0)  # Ação padrão se modelo não carregou
+                    actions.append(0)  # Acelerar por padrão
             except Exception as e:
                 logger.warning(f"[RaceManager] Erro na predição do modelo {model_idx}: {e}")
                 actions.append(0)
@@ -337,15 +366,17 @@ def main(map_type="corridor", car_to_train=1, fase_idx=0, n_parallel=8, skip_tra
         print("[MODO] Treino com um agente")
         env = DummyVecEnv([make_env(selected_map, car_stats=agent_info.stats) for _ in range(n_parallel)])
         
-        # Força algoritmo selecionado
+        # Força algoritmo selecionado se for um algoritmo válido
         import os
-        os.environ["RL_ALGORITHM"] = selected_agent
+        if selected_agent in ["DQN", "PPO", "SAC", "A2C"]:
+            os.environ["RL_ALGORITHM"] = selected_agent
         model_path = f"models/model_{selected_map}_{selected_agent}"
         agent = Agent(env, model_path=model_path, learning_rate=learning_rate, gamma=gamma)
         model_file = model_path + "_step_10000.zip"
         if os.path.exists(model_file):
             agent.load(model_file)
             logger.info(f"Loaded pre-trained model from {model_file}")
+        interface.set_agent_infos([agent_info] * n_parallel, n_parallel=n_parallel)
     else:
         # MODO CORRIDA COMPETITIVA: RaceManager com múltiplos agentes
         print("[MODO] Corrida Competitiva com múltiplos agentes")
@@ -354,22 +385,22 @@ def main(map_type="corridor", car_to_train=1, fase_idx=0, n_parallel=8, skip_tra
         all_agents = [AgentInfo.from_dict(a) for a in load_agents()]
         rivals = [a for a in all_agents if a.nome != agent_info.nome]
         
-        # Cria lista de competidores (selecionado + rivais)
-        race_agents = [agent_info] + rivals[:n_parallel-1]
+        # Cria lista de competidores (selecionado + rivais) sem carros fantasma
+        race_agents = [agent_info] + rivals
+        if not race_agents:
+            race_agents = [agent_info]
         
-        # Preenche com clones do agente se faltar
-        while len(race_agents) < n_parallel:
-            race_agents.append(agent_info)
+        n_parallel = len(race_agents)
         
         # Cria ambientes com stats DIFERENTES para cada carro
-        # Isso permite visualmente carros com upgrades serem mais rápidos
         env = DummyVecEnv([make_env(selected_map, car_stats=ag.stats) for ag in race_agents])
         
         # Inicializa RaceManager com múltiplos modelos
         race_manager = RaceManager(race_agents, selected_map, n_parallel)
+        interface.set_agent_infos(race_agents, n_parallel=n_parallel)
         print(f"[CORRIDA] Competição entre {len(race_agents)} agentes:")
         for i, ag in enumerate(race_agents):
-            print(f"  Raia {i}: {ag.nome} (nível {ag.level}, acel {ag.stats['accel']:.2f})")
+            print(f"  Raia {i}: {ag.nome} (IA: {ag.tipo}, nível {ag.level}, acel {ag.stats['accel']:.2f})")
     
     for i in range(10, 101, 10):
         interface.draw_loading(f'Renderizando agentes... ({i}%)', progresso=i/100, animar=False)
@@ -384,6 +415,7 @@ def main(map_type="corridor", car_to_train=1, fase_idx=0, n_parallel=8, skip_tra
 
     # 4. Loop principal de treinamento
     training_logger = TrainingLogger()
+    session_tracker = SessionTracker()
     # CORREÇÃO: Tratamento de erro para ranking.json
     try:
         interface.load_ranking_data()
@@ -432,7 +464,19 @@ def main(map_type="corridor", car_to_train=1, fase_idx=0, n_parallel=8, skip_tra
             # MODO CORRIDA: Múltiplos agentes com seus próprios cérebros
             actions = race_manager.get_actions(obs)
         else:
-            # MODO TREINO: Um único agente clonado
+            # MODO TREINO: Atualiza a rede neural em tempo real mantendo a GUI fluida
+            if iter_count > 0 and iter_count % 100 == 0:
+                try:
+                    keep_alive = GUIKeepAliveCallback(interface)
+                    if getattr(agent, "algo_name", "DQN") == "DQN":
+                        agent.model.learn(total_timesteps=20, reset_num_timesteps=False, callback=keep_alive)
+                    else:
+                        n_steps = getattr(agent.model, 'n_steps', 128)
+                        agent.model.learn(total_timesteps=n_steps, reset_num_timesteps=False, callback=keep_alive)
+                    agent.save(f"{model_path}_best")
+                except Exception as e:
+                    logger.warning(f"[TREINO] Erro durante atualização online do modelo: {e}")
+
             actions_array, _ = agent.model.predict(obs, deterministic=False)
             actions = [int(a) for a in actions_array]  # Converte array para list de ints
         
@@ -468,11 +512,19 @@ def main(map_type="corridor", car_to_train=1, fase_idx=0, n_parallel=8, skip_tra
                 episode_time = infos[idx].get('episode_time', None)
                 training_logger.log(idx, rewards_hist[idx], collisions_hist[idx], actions=actions_hist[idx], checkpoints=checkpoints_hist[idx], episode_time=episode_time, success=is_success)
                 
-                # Atualiza ranking ao final de cada episódio
-                key = f"{selected_agent}|{selected_map}"
+                # Registra na sessão para exportação em CSV/JSON
+                current_ag = race_agents[idx] if (race_manager and idx < len(race_agents)) else agent_info
+                ag_n = current_ag.nome if current_ag else f"Carro {idx+1}"
+                ag_t = current_ag.tipo if current_ag else "DQN"
                 score = sum(rewards_hist[idx])
                 speed = avg_speed
                 tempo = episode_time or 0
+                cps = checkpoints_hist[idx][-1] if checkpoints_hist[idx] else 0
+                cols = collisions_hist[idx][-1] if collisions_hist[idx] else 0
+                session_tracker.add_record(episodios[idx], ag_n, ag_t, score, cols, cps, speed, tempo)
+
+                # Atualiza ranking ao final de cada episódio
+                key = f"{selected_agent}|{selected_map}"
                 prev = interface.ranking_data.get(key, {"score": -float('inf')})
                 if score > prev["score"]:
                     interface.ranking_data[key] = {"score": score, "speed": speed, "tempo": tempo}
@@ -493,7 +545,7 @@ def main(map_type="corridor", car_to_train=1, fase_idx=0, n_parallel=8, skip_tra
                         "velocidade": speed,
                         "tempo": tempo,
                         "xp_gained": xp_gained,
-                        "checkpoints": checkpoints_hist[idx][-1] if checkpoints_hist[idx] else 0,
+                        "checkpoints": cps,
                         "data": time.strftime("%Y-%m-%d %H:%M:%S"),
                         "tipo_evento": "simulacao"
                     })
@@ -526,6 +578,9 @@ def main(map_type="corridor", car_to_train=1, fase_idx=0, n_parallel=8, skip_tra
             iter_count = 0
             interface.clear_restart()
     training_logger.close()
+    csv_p, json_p = session_tracker.export_session()
+    if csv_p:
+        print(f"[SESSÃO] Métricas salvas com sucesso em '{csv_p}' e resumo em '{json_p}'")
 
 def run_curriculum(car_to_train=1, n_parallel=4):
     """Executa o currículo de fases para o agente RL.
