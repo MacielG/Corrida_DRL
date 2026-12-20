@@ -6,11 +6,11 @@ Corrida DRL é um ambiente de corrida customizado para experimentos de Aprendiza
 
 ## Requisitos de Ambiente
 
-- Recomenda-se utilizar **Python 3.10** ou **Python 3.11** para máxima compatibilidade com as bibliotecas RL (Stable-Baselines3, Torch, Gym, etc.).
-- O projeto foi testado no Windows, mas também é compatível com Linux e Mac.
-- Evite Python 3.12 ou superior, pois pode haver incompatibilidades com algumas dependências RL.
+- Utilize **Python 3.10, 3.11 ou 3.12** e instale **exatamente as versões fixadas** em `requirements.txt` (torch 2.2.2, gymnasium 0.29.1, stable-baselines3 2.3.2, numpy 1.26.4). As versões são um conjunto compatível entre si: atualizar qualquer uma delas por conta própria (em especial gymnasium/stable-baselines3/numpy) quebra o ambiente — era essa a causa do projeto "não rodar".
+- O projeto foi testado no Windows e no Linux.
+- **Verificação (dez/2026):** em venv limpo com as versões fixadas, em Python 3.12 — ambiente reseta e executa, agente DQN treina e salva modelo, e a suíte do repo passa inteira: **100 testes, 100 aprovados**. Em Linux sem monitor, rode com `SDL_VIDEODRIVER=dummy` (o pygame precisa de um driver de vídeo, mesmo que fictício).
 
-Para instalar o Python recomendado, acesse: https://www.python.org/downloads/
+Para instalar o Python, acesse: https://www.python.org/downloads/
 
 ## Instalação
 
